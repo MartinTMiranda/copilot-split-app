@@ -1,30 +1,42 @@
 import React, { useState, useEffect } from 'react';
-import { Users, Plus, DollarSign, Mail, LogOut, User, Calculator, History, Trash2 } from 'lucide-react';
+import { Users, Plus, DollarSign, Mail, LogOut, User, Calculator, History, Trash2, UserPlus, Group } from 'lucide-react';
 
 const SplitWiseApp = () => {
   const [currentUser, setCurrentUser] = useState(null);
   const [loginForm, setLoginForm] = useState({ username: '', password: '' });
   const [friends, setFriends] = useState([]);
+  const [groups, setGroups] = useState([]);
+  const [currentGroup, setCurrentGroup] = useState(null);
   const [expenses, setExpenses] = useState([]);
   const [showAddFriend, setShowAddFriend] = useState(false);
   const [showAddExpense, setShowAddExpense] = useState(false);
+  const [showAddGroup, setShowAddGroup] = useState(false);
   const [newFriend, setNewFriend] = useState('');
+  const [newGroup, setNewGroup] = useState({
+    name: '',
+    selectedMembers: []
+  });
   const [newExpense, setNewExpense] = useState({
     description: '',
     amount: '',
     paidBy: '',
     splitType: 'equal',
-    participants: []
+    participants: [],
+    groupId: null
   });
 
   // Cargar datos del localStorage al iniciar
   useEffect(() => {
     const savedUser = localStorage.getItem('currentUser');
     const savedFriends = localStorage.getItem('friends');
+    const savedGroups = localStorage.getItem('groups');
+    const savedCurrentGroup = localStorage.getItem('currentGroup');
     const savedExpenses = localStorage.getItem('expenses');
     
     if (savedUser) setCurrentUser(savedUser);
     if (savedFriends) setFriends(JSON.parse(savedFriends));
+    if (savedGroups) setGroups(JSON.parse(savedGroups));
+    if (savedCurrentGroup) setCurrentGroup(JSON.parse(savedCurrentGroup));
     if (savedExpenses) setExpenses(JSON.parse(savedExpenses));
   }, []);
 
@@ -32,6 +44,14 @@ const SplitWiseApp = () => {
   useEffect(() => {
     if (friends.length > 0) localStorage.setItem('friends', JSON.stringify(friends));
   }, [friends]);
+
+  useEffect(() => {
+    if (groups.length > 0) localStorage.setItem('groups', JSON.stringify(groups));
+  }, [groups]);
+
+  useEffect(() => {
+    if (currentGroup) localStorage.setItem('currentGroup', JSON.stringify(currentGroup));
+  }, [currentGroup]);
 
   useEffect(() => {
     if (expenses.length > 0) localStorage.setItem('expenses', JSON.stringify(expenses));
@@ -49,7 +69,9 @@ const SplitWiseApp = () => {
 
   const handleLogout = () => {
     setCurrentUser(null);
+    setCurrentGroup(null);
     localStorage.removeItem('currentUser');
+    localStorage.removeItem('currentGroup');
   };
 
   const addFriend = () => {
@@ -57,6 +79,43 @@ const SplitWiseApp = () => {
       setFriends([...friends, newFriend.trim()]);
       setNewFriend('');
       setShowAddFriend(false);
+    }
+  };
+
+  const addGroup = () => {
+    if (!newGroup.name.trim()) {
+      alert('El nombre del grupo es requerido');
+      return;
+    }
+    
+    // Permitir crear grupos solo con el usuario actual
+    const group = {
+      id: Date.now(),
+      name: newGroup.name.trim(),
+      members: [currentUser, ...newGroup.selectedMembers],
+      createdBy: currentUser,
+      createdDate: new Date().toLocaleDateString()
+    };
+    
+    setGroups([...groups, group]);
+    setNewGroup({ name: '', selectedMembers: [] });
+    setShowAddGroup(false);
+    
+    // Seleccionar automáticamente el grupo recién creado
+    setCurrentGroup(group);
+  };
+
+  const selectGroup = (group) => {
+    setCurrentGroup(group);
+  };
+
+  const removeGroup = (groupId) => {
+    setGroups(groups.filter(group => group.id !== groupId));
+    // Remover gastos del grupo eliminado
+    setExpenses(expenses.filter(expense => expense.groupId !== groupId));
+    // Si el grupo actual fue eliminado, limpiar selección
+    if (currentGroup && currentGroup.id === groupId) {
+      setCurrentGroup(null);
     }
   };
 
@@ -70,14 +129,16 @@ const SplitWiseApp = () => {
   };
 
   const addExpense = () => {
-    if (newExpense.description.trim() && newExpense.amount && newExpense.paidBy) {
+    if (newExpense.description.trim() && newExpense.amount && newExpense.paidBy && currentGroup) {
       const expense = {
         id: Date.now(),
         description: newExpense.description,
         amount: parseFloat(newExpense.amount),
         paidBy: newExpense.paidBy,
         splitType: newExpense.splitType,
-        participants: newExpense.splitType === 'equal' ? [currentUser, ...friends] : newExpense.participants,
+        participants: newExpense.splitType === 'equal' ? currentGroup.members : newExpense.participants,
+        groupId: currentGroup.id,
+        groupName: currentGroup.name,
         date: new Date().toLocaleDateString()
       };
       
@@ -87,9 +148,12 @@ const SplitWiseApp = () => {
         amount: '',
         paidBy: '',
         splitType: 'equal',
-        participants: []
+        participants: [],
+        groupId: null
       });
       setShowAddExpense(false);
+    } else if (!currentGroup) {
+      alert('Debes seleccionar un grupo primero');
     }
   };
 
@@ -98,15 +162,20 @@ const SplitWiseApp = () => {
   };
 
   const calculateBalances = () => {
+    if (!currentGroup) return {};
+    
     const balances = {};
-    const allPeople = [currentUser, ...friends];
+    const groupMembers = currentGroup.members;
     
     // Inicializar balances
-    allPeople.forEach(person => {
+    groupMembers.forEach(person => {
       balances[person] = 0;
     });
 
-    expenses.forEach(expense => {
+    // Filtrar gastos del grupo actual
+    const groupExpenses = expenses.filter(expense => expense.groupId === currentGroup.id);
+
+    groupExpenses.forEach(expense => {
       const { amount, paidBy, participants, splitType } = expense;
       
       if (splitType === 'equal') {
@@ -166,15 +235,25 @@ const SplitWiseApp = () => {
   };
 
   const sendEmailSummary = () => {
+    if (!currentGroup) {
+      alert('Debes seleccionar un grupo primero');
+      return;
+    }
+
     const balances = calculateBalances();
     const settlements = getSettlements();
+    const groupExpenses = expenses.filter(expense => expense.groupId === currentGroup.id);
     
-    let emailBody = "RESUMEN DE GASTOS COMPARTIDOS\n";
-    emailBody += "================================\n\n";
+    let emailBody = `RESUMEN DE GASTOS COMPARTIDOS - GRUPO: ${currentGroup.name}\n`;
+    emailBody += "================================================================\n\n";
+    
+    emailBody += `MIEMBROS DEL GRUPO:\n`;
+    emailBody += "-------------------\n";
+    emailBody += `${currentGroup.members.join(', ')}\n\n`;
     
     emailBody += "HISTORIAL DE GASTOS:\n";
     emailBody += "-------------------\n";
-    expenses.forEach(expense => {
+    groupExpenses.forEach(expense => {
       emailBody += `• ${expense.description}: $${expense.amount.toFixed(2)}\n`;
       emailBody += `  Pagado por: ${expense.paidBy}\n`;
       emailBody += `  Fecha: ${expense.date}\n`;
@@ -199,7 +278,7 @@ const SplitWiseApp = () => {
       });
     }
     
-    const mailtoLink = `mailto:?subject=Resumen de Gastos Compartidos&body=${encodeURIComponent(emailBody)}`;
+    const mailtoLink = `mailto:?subject=Resumen de Gastos - Grupo ${currentGroup.name}&body=${encodeURIComponent(emailBody)}`;
     window.location.href = mailtoLink;
   };
 
@@ -261,7 +340,15 @@ const SplitWiseApp = () => {
           <div className="flex justify-between items-center h-16">
             <div className="flex items-center">
               <Calculator className="w-8 h-8 text-indigo-600 mr-3" />
-              <h1 className="text-xl font-semibold text-gray-900">División de Gastos</h1>
+              <div>
+                <h1 className="text-xl font-semibold text-gray-900">División de Gastos</h1>
+                {currentGroup && (
+                  <p className="text-sm text-gray-600 flex items-center">
+                    <Group className="w-3 h-3 mr-1" />
+                    {currentGroup.name} ({currentGroup.members.length} miembros)
+                  </p>
+                )}
+              </div>
             </div>
             <div className="flex items-center space-x-4">
               <span className="text-sm text-gray-600 flex items-center">
@@ -281,7 +368,109 @@ const SplitWiseApp = () => {
       </header>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+          {/* Panel de Grupos */}
+          <div className="bg-white rounded-lg shadow p-6">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-lg font-semibold text-gray-900 flex items-center">
+                <Group className="w-5 h-5 mr-2" />
+                Grupos ({groups.length})
+              </h2>
+              <button
+                onClick={() => setShowAddGroup(true)}
+                className="bg-purple-600 text-white p-2 rounded-md hover:bg-purple-700"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </div>
+
+            {showAddGroup && (
+              <div className="mb-4 p-3 bg-gray-50 rounded-md">
+                <input
+                  type="text"
+                  value={newGroup.name}
+                  onChange={(e) => setNewGroup({...newGroup, name: e.target.value})}
+                  placeholder="Nombre del grupo"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md mb-2"
+                />
+                <p className="text-sm text-gray-600 mb-2">Selecciona miembros:</p>
+                <div className="max-h-24 overflow-y-auto mb-2">
+                  {friends.length === 0 ? (
+                    <p className="text-sm text-blue-600 bg-blue-50 p-2 rounded">
+                      ℹ️ No tienes amigos agregados aún. Puedes crear el grupo solo contigo y agregar amigos después.
+                    </p>
+                  ) : (
+                    friends.map(friend => (
+                      <label key={friend} className="flex items-center mb-1">
+                        <input
+                          type="checkbox"
+                          checked={newGroup.selectedMembers.includes(friend)}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setNewGroup({
+                                ...newGroup,
+                                selectedMembers: [...newGroup.selectedMembers, friend]
+                              });
+                            } else {
+                              setNewGroup({
+                                ...newGroup,
+                                selectedMembers: newGroup.selectedMembers.filter(m => m !== friend)
+                              });
+                            }
+                          }}
+                          className="mr-2"
+                        />
+                        {friend}
+                      </label>
+                    ))
+                  )}
+                </div>
+                <div className="flex space-x-2">
+                  <button
+                    onClick={addGroup}
+                    className="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700"
+                  >
+                    Crear Grupo
+                  </button>
+                  <button
+                    onClick={() => {setShowAddGroup(false); setNewGroup({name: '', selectedMembers: []});}}
+                    className="bg-gray-500 text-white px-3 py-1 rounded text-sm hover:bg-gray-600"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              {groups.map((group) => (
+                <div 
+                  key={group.id} 
+                  className={`flex items-center justify-between p-2 rounded cursor-pointer ${
+                    currentGroup && currentGroup.id === group.id ? 'bg-purple-100 border-2 border-purple-300' : 'bg-gray-50 hover:bg-gray-100'
+                  }`}
+                  onClick={() => selectGroup(group)}
+                >
+                  <div>
+                    <span className="font-medium">{group.name}</span>
+                    <p className="text-xs text-gray-500">{group.members.length} miembros</p>
+                  </div>
+                  <button
+                    onClick={(e) => {e.stopPropagation(); removeGroup(group.id);}}
+                    className="text-red-500 hover:text-red-700"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+              {groups.length === 0 && (
+                <p className="text-gray-500 text-sm text-center py-4">
+                  No hay grupos creados. ¡Crea tu primer grupo!
+                </p>
+              )}
+            </div>
+          </div>
+
           {/* Panel de Amigos */}
           <div className="bg-white rounded-lg shadow p-6">
             <div className="flex items-center justify-between mb-4">
@@ -346,17 +535,24 @@ const SplitWiseApp = () => {
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-lg font-semibold text-gray-900 flex items-center">
                 <DollarSign className="w-5 h-5 mr-2" />
-                Gastos ({expenses.length})
+                Gastos {currentGroup && `(${expenses.filter(e => e.groupId === currentGroup.id).length})`}
               </h2>
               <button
-                onClick={() => setShowAddExpense(true)}
-                className="bg-green-600 text-white p-2 rounded-md hover:bg-green-700"
+                onClick={() => currentGroup ? setShowAddExpense(true) : alert('Selecciona un grupo primero')}
+                className={`text-white p-2 rounded-md ${currentGroup ? 'bg-green-600 hover:bg-green-700' : 'bg-gray-400 cursor-not-allowed'}`}
               >
                 <Plus className="w-4 h-4" />
               </button>
             </div>
 
-            {showAddExpense && (
+            {!currentGroup && (
+              <div className="text-center py-8 text-gray-500">
+                <DollarSign className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                <p className="text-sm">Selecciona un grupo para ver y agregar gastos</p>
+              </div>
+            )}
+
+            {showAddExpense && currentGroup && (
               <div className="mb-4 p-4 bg-gray-50 rounded-md space-y-3">
                 <input
                   type="text"
@@ -379,9 +575,8 @@ const SplitWiseApp = () => {
                   className="w-full px-3 py-2 border border-gray-300 rounded-md"
                 >
                   <option value="">¿Quién pagó?</option>
-                  <option value={currentUser}>{currentUser}</option>
-                  {friends.map(friend => (
-                    <option key={friend} value={friend}>{friend}</option>
+                  {currentGroup.members.map(member => (
+                    <option key={member} value={member}>{member}</option>
                   ))}
                 </select>
                 <select
@@ -396,7 +591,7 @@ const SplitWiseApp = () => {
                 {newExpense.splitType === 'reimbursement' && (
                   <div>
                     <p className="text-sm text-gray-600 mb-2">Selecciona quién debe reintegrar:</p>
-                    {[currentUser, ...friends].filter(person => person !== newExpense.paidBy).map(person => (
+                    {currentGroup.members.filter(person => person !== newExpense.paidBy).map(person => (
                       <label key={person} className="flex items-center mb-1">
                         <input
                           type="checkbox"
@@ -437,7 +632,8 @@ const SplitWiseApp = () => {
                         amount: '',
                         paidBy: '',
                         splitType: 'equal',
-                        participants: []
+                        participants: [],
+                        groupId: null
                       });
                     }}
                     className="bg-gray-500 text-white px-3 py-1 rounded text-sm hover:bg-gray-600"
@@ -448,8 +644,8 @@ const SplitWiseApp = () => {
               </div>
             )}
 
-            <div className="space-y-3 max-h-96 overflow-y-auto">
-              {expenses.map((expense) => (
+            <div className="space-y-3 max-h-80 overflow-y-auto">
+              {currentGroup && expenses.filter(expense => expense.groupId === currentGroup.id).map((expense) => (
                 <div key={expense.id} className="p-3 bg-gray-50 rounded-md">
                   <div className="flex items-center justify-between mb-1">
                     <h3 className="font-medium">{expense.description}</h3>
@@ -468,6 +664,11 @@ const SplitWiseApp = () => {
                   </p>
                 </div>
               ))}
+              {currentGroup && expenses.filter(expense => expense.groupId === currentGroup.id).length === 0 && (
+                <p className="text-gray-500 text-sm text-center py-4">
+                  No hay gastos registrados en este grupo
+                </p>
+              )}
             </div>
           </div>
 
@@ -476,64 +677,78 @@ const SplitWiseApp = () => {
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-lg font-semibold text-gray-900 flex items-center">
                 <History className="w-5 h-5 mr-2" />
-                Balances
+                Balances {currentGroup && `- ${currentGroup.name}`}
               </h2>
               <button
                 onClick={sendEmailSummary}
-                className="bg-purple-600 text-white p-2 rounded-md hover:bg-purple-700 flex items-center"
+                className={`text-white p-2 rounded-md flex items-center ${currentGroup ? 'bg-purple-600 hover:bg-purple-700' : 'bg-gray-400 cursor-not-allowed'}`}
+                disabled={!currentGroup}
               >
                 <Mail className="w-4 h-4 mr-1" />
                 Email
               </button>
             </div>
 
-            <div className="space-y-4">
-              <div>
-                <h3 className="font-medium text-gray-700 mb-2">Estado de Cuentas:</h3>
-                <div className="space-y-2">
-                  {Object.entries(balances).map(([person, balance]) => (
-                    <div key={person} className="flex justify-between items-center p-2 rounded">
-                      <span className="font-medium">{person}</span>
-                      <span className={`font-bold ${
-                        balance > 0.01 ? 'text-green-600' : 
-                        balance < -0.01 ? 'text-red-600' : 
-                        'text-gray-600'
-                      }`}>
-                        {Math.abs(balance) > 0.01 ? 
-                          (balance > 0 ? `+$${balance.toFixed(2)}` : `-$${Math.abs(balance).toFixed(2)}`) : 
-                          '$0.00'
-                        }
-                      </span>
+            {!currentGroup && (
+              <div className="text-center py-8 text-gray-500">
+                <History className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                <p className="text-sm">Selecciona un grupo para ver los balances</p>
+              </div>
+            )}
+
+            {currentGroup && (
+              <div className="space-y-4">
+                <div>
+                  <h3 className="font-medium text-gray-700 mb-2">Estado de Cuentas:</h3>
+                  {Object.keys(balances).length === 0 ? (
+                    <p className="text-gray-500 text-sm">No hay gastos registrados en este grupo</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {Object.entries(balances).map(([person, balance]) => (
+                        <div key={person} className="flex justify-between items-center p-2 rounded">
+                          <span className="font-medium">{person}</span>
+                          <span className={`font-bold ${
+                            balance > 0.01 ? 'text-green-600' : 
+                            balance < -0.01 ? 'text-red-600' : 
+                            'text-gray-600'
+                          }`}>
+                            {Math.abs(balance) > 0.01 ? 
+                              (balance > 0 ? `+$${balance.toFixed(2)}` : `-$${Math.abs(balance).toFixed(2)}`) : 
+                              '$0.00'
+                            }
+                          </span>
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                  )}
+                </div>
+
+                <div>
+                  <h3 className="font-medium text-gray-700 mb-2">Liquidaciones Necesarias:</h3>
+                  {settlements.length === 0 ? (
+                    <p className="text-green-600 font-medium">¡Todos están al día! 🎉</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {settlements.map((settlement, index) => (
+                        <div key={index} className="p-2 bg-yellow-50 rounded border-l-4 border-yellow-400">
+                          <p className="text-sm">
+                            <span className="font-medium">{settlement.from}</span> debe pagar{' '}
+                            <span className="font-bold text-red-600">${settlement.amount.toFixed(2)}</span>{' '}
+                            a <span className="font-medium">{settlement.to}</span>
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="pt-4 border-t">
+                  <p className="text-sm text-gray-500 text-center">
+                    Total gastado en {currentGroup.name}: ${expenses.filter(e => e.groupId === currentGroup.id).reduce((sum, exp) => sum + exp.amount, 0).toFixed(2)}
+                  </p>
                 </div>
               </div>
-
-              <div>
-                <h3 className="font-medium text-gray-700 mb-2">Liquidaciones Necesarias:</h3>
-                {settlements.length === 0 ? (
-                  <p className="text-green-600 font-medium">¡Todos están al día! 🎉</p>
-                ) : (
-                  <div className="space-y-2">
-                    {settlements.map((settlement, index) => (
-                      <div key={index} className="p-2 bg-yellow-50 rounded border-l-4 border-yellow-400">
-                        <p className="text-sm">
-                          <span className="font-medium">{settlement.from}</span> debe pagar{' '}
-                          <span className="font-bold text-red-600">${settlement.amount.toFixed(2)}</span>{' '}
-                          a <span className="font-medium">{settlement.to}</span>
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="pt-4 border-t">
-                <p className="text-sm text-gray-500 text-center">
-                  Total gastado: ${expenses.reduce((sum, exp) => sum + exp.amount, 0).toFixed(2)}
-                </p>
-              </div>
-            </div>
+            )}
           </div>
         </div>
       </div>
